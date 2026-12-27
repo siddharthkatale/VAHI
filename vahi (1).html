@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vahi</title>
+<style>
+  /* Colors: light theme, then dark theme */
+  :root { --bg:#eef1f6; --paper:#fff; --ink:#1c2333; --line:#d5dbe8; --red:#b3261e; }
+  body.dark { --bg:#141a29; --paper:#1d2538; --ink:#e8ecf5; --line:#34405c; --red:#ff8a80; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,sans-serif; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:var(--red); color:var(--paper); }
+  h1 { margin:0; font-family:Georgia,serif; }
+  main { max-width:640px; margin:auto; padding:16px; }
+  input, textarea, button { font:inherit; border:1px solid var(--line); border-radius:6px; background:var(--paper); color:var(--ink); padding:10px; }
+  input, textarea { width:100%; margin-bottom:8px; }
+  textarea { min-height:180px; line-height:28px; padding-top:0; background-image:repeating-linear-gradient(transparent 0 27px, var(--line) 27px 28px); background-attachment:local; }
+  button { cursor:pointer; }
+  #micBtn.on { background:var(--red); color:var(--paper); }
+  article { background:var(--paper); border-left:4px solid var(--red); padding:12px; margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  article button { margin:8px 8px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vahi</h1>
+  <button id="themeBtn">Dark theme</button>
+</header>
+<main>
+  <input id="title" placeholder="Title">
+  <textarea id="text" placeholder="Write your note"></textarea>
+  <button id="micBtn" aria-label="Start voice typing" title="Start voice typing"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="vertical-align:middle"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg></button>
+  <button id="saveBtn">Save note</button>
+  <p id="status" role="status"></p>
+  <div id="list"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// 1. Saved data
+let notes = [];
+let editing = null;
+try { notes = JSON.parse(localStorage.getItem('vahiNotes')) || []; } catch (e) {}
+
+function store(key, value) {
+  try { localStorage.setItem(key, value); }
+  catch (e) { $('status').textContent = 'Could not save in this browser.'; }
+}
+
+// 2. Show notes
+function show() {
+  $('list').innerHTML = notes.length ? '' : '<p>No notes yet. Write your first one above.</p>';
+  // pinned notes come first
+  [...notes].sort((a, b) => !!b.pinned - !!a.pinned).forEach(note => {
+    const card = document.createElement('article');
+    const heading = document.createElement('strong');
+    heading.textContent = (note.pinned ? '📌 ' : '') + (note.title || 'Untitled');
+    card.append(heading, '\n' + note.text + '\n');
+    const edit = document.createElement('button');
+    edit.textContent = 'Edit';
+    edit.onclick = () => { editing = note; $('title').value = note.title; $('text').value = note.text; scrollTo(0, 0); };
+    const del = document.createElement('button');
+    del.textContent = 'Delete';
+    del.onclick = () => {
+      if (!confirm('Delete this note?')) return;
+      notes.splice(notes.indexOf(note), 1);
+      if (editing === note) editing = null;
+      store('vahiNotes', JSON.stringify(notes));
+      show();
+    };
+    const pin = document.createElement('button');
+    pin.textContent = note.pinned ? 'Unpin' : 'Pin';
+    pin.onclick = () => {
+      note.pinned = !note.pinned;
+      store('vahiNotes', JSON.stringify(notes));
+      show();
+    };
+    card.append(pin, edit, del);
+    $('list').append(card);
+  });
+}
+
+// 3. Save a note
+$('saveBtn').onclick = () => {
+  const title = $('title').value.trim();
+  const text = $('text').value.trim();
+  if (!title && !text) return;
+  if (editing) Object.assign(editing, { title, text });
+  else notes.unshift({ title, text });
+  editing = null;
+  $('title').value = $('text').value = '';
+  store('vahiNotes', JSON.stringify(notes));
+  show();
+};
+
+// 4. Theme switch
+function setTheme(dark) {
+  document.body.classList.toggle('dark', dark);
+  $('themeBtn').textContent = dark ? 'Light theme' : 'Dark theme';
+}
+$('themeBtn').onclick = () => {
+  const dark = !document.body.classList.contains('dark');
+  setTheme(dark);
+  store('vahiTheme', dark ? 'dark' : 'light');
+};
+try { setTheme(localStorage.getItem('vahiTheme') === 'dark'); } catch (e) {}
+
+// 5. Voice typing
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Speech) {
+  $('micBtn').disabled = true;
+  $('status').textContent = 'Voice typing does not work in this browser. Try Chrome.';
+} else {
+  const mic = new Speech();
+  mic.lang = 'en-IN';          // use 'mr-IN' for Marathi, 'hi-IN' for Hindi
+  mic.continuous = true;
+  let listening = false;
+  mic.onstart = () => { listening = true; $('micBtn').classList.add('on'); $('micBtn').title = $('micBtn').ariaLabel = 'Stop voice typing'; $('status').textContent = 'Listening...'; };
+  mic.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      $('text').value += e.results[i][0].transcript + ' ';
+    }
+  };
+  mic.onerror = e => { $('status').textContent = 'Voice error: ' + e.error + '. Check mic permission and internet.'; };
+  mic.onend = () => {
+    listening = false;
+    $('micBtn').classList.remove('on'); $('micBtn').title = $('micBtn').ariaLabel = 'Start voice typing';
+    if ($('status').textContent === 'Listening...') $('status').textContent = '';
+  };
+  $('micBtn').onclick = () => listening ? mic.stop() : mic.start();
+}
+
+show();
+</script>
+</body>
+</html>
